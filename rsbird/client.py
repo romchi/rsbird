@@ -199,24 +199,38 @@ class RsBird:
 
     # -------- config ops ------------------------------------------------
 
-    async def config_check(self) -> ConfigResult:
-        """Run ``configure check`` — validate the on-disk config without applying.
+    async def config_check(self, path: str | None = None) -> ConfigResult:
+        """Run ``configure check`` — validate a config without applying it.
+
+        With ``path`` given, BIRD validates *that* file instead of its
+        current config source — lets a caller check a staged candidate file
+        before it ever becomes the live config (e.g. write to ``foo.conf.new``,
+        ``config_check("foo.conf.new")``, only rename over ``foo.conf`` and
+        :meth:`configure` on success). Without ``path``, checks whatever BIRD
+        is currently configured from.
 
         Returns ``ok=True`` (terminator ``0020 Configuration OK``) for a clean
         validate, ``ok=False`` for any ``8xxx`` / ``9xxx`` error (typically
         ``8002`` syntax errors) with the BIRD message attached.
         """
-        return parse_configure(await self._query("configure check"))
+        command = "configure check" if path is None else f'configure check "{path}"'
+        return parse_configure(await self._query(command))
 
-    async def configure(self, *, soft: bool = False) -> ConfigResult:
-        """Apply the on-disk config to the running BIRD.
+    async def configure(self, *, soft: bool = False, path: str | None = None) -> ConfigResult:
+        """Apply a config to the running BIRD.
 
         ``soft=True`` performs a graceful reload (``configure soft``) — peers
         stay up while filters / routes are re-evaluated. Default is a regular
         ``configure`` which BIRD finishes with ``0003 Reconfigured`` (or
-        ``0004`` if a multi-step reconfiguration is staged).
+        ``0004`` if a multi-step reconfiguration is staged). With ``path``
+        given, BIRD loads *that* file and it becomes the new config source for
+        subsequent bare ``configure`` calls too — omit it to just re-apply
+        whatever BIRD is already configured from (the common case once a
+        staged file has been renamed into place).
         """
         command = "configure soft" if soft else "configure"
+        if path is not None:
+            command += f' "{path}"'
         return parse_configure(await self._query(command))
 
     # ---- internals -----------------------------------------------------
