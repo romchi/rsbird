@@ -15,6 +15,16 @@ class BirdError(RsBirdError):
         self.message = message
 
 
+class InvalidArgument(RsBirdError, ValueError):
+    """A command (or one of its arguments) is unsafe to send to BIRD.
+
+    The control socket is line-oriented: a line break inside a command starts
+    a second, arbitrary command. Raised *before* anything is written to the
+    socket. Also a :class:`ValueError`, so callers validating input can treat
+    it as one.
+    """
+
+
 class BirdTimeout(RsBirdError):
     """A control-socket operation exceeded its timeout."""
 

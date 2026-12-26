@@ -6,9 +6,10 @@ For BIRD 1.6 deployments with separate v4 and v6 daemons, hold two clients.
 """
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
-from rsbird.exceptions import RsBirdError
+from rsbird.exceptions import InvalidArgument, RsBirdError
 from rsbird.models import Community
 from rsbird.parsers.configure import parse_configure
 from rsbird.parsers.protocols import parse_protocols
@@ -20,6 +21,35 @@ from rsbird.protocol import BirdConnection
 if TYPE_CHECKING:
     from rsbird.models import ConfigResult, Protocol, Route, Status, Symbol
     from rsbird.protocol import BirdVersion
+
+
+# One command-line token: a symbol (table / protocol name, optionally a
+# 'quoted' one), an address or a prefix. No whitespace, no double quote, no
+# statement punctuation — so an argument can never grow extra clauses.
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_.:/'\-]+")
+_EXT_KIND_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def _token(value: object, what: str) -> str:
+    """Validate ``value`` as a single BIRD command token and return it."""
+    if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
+        raise InvalidArgument(
+            f"{what} must be a single token of letters, digits and _ . : / ' - "
+            f"(got {value!r})")
+    return value
+
+
+def _quoted_path(path: object) -> str:
+    """Return ``path`` as a BIRD double-quoted string, or refuse it.
+
+    BIRD strings have no escape syntax we rely on, so a path containing a
+    double quote, a backslash or a control character is rejected rather than
+    quoted.
+    """
+    if (not isinstance(path, str) or not path
+            or any(ch in '"\\' or ch < " " or ch == "\x7f" for ch in path)):
+        raise InvalidArgument(f"unsafe config path: {path!r}")
+    return f'"{path}"'
 
 
 class RsBird:
@@ -71,7 +101,7 @@ class RsBird:
         ``"filter"``, ``"function"``, ``"template"``, ``"roa"``). Omit it
         to enumerate everything.
         """
-        command = "show symbols" if kind is None else f"show symbols {kind}"
+        command = "show symbols" if kind is None else f"show symbols {_token(kind, 'kind')}"
         raw = await self._query(command)
         return parse_symbols(raw, version=self.bird_version)
 
@@ -94,7 +124,7 @@ class RsBird:
         elif name is None:
             command = "show protocols all"
         else:
-            command = f"show protocols all {name}"
+            command = f"show protocols all {_token(name, 'protocol name')}"
         raw = await self._query(command)
         return parse_protocols(raw, version=self.bird_version)
 
@@ -115,15 +145,18 @@ class RsBird:
         Parameters compose into BIRD's filter clauses in order:
         ``show route [for PREFIX] [table T] [protocol P] [where EXPR]
         [primary] [filtered] [all]``. ``where`` is the escape hatch for raw
-        BIRD filter expressions that this API doesn't model directly.
+        BIRD filter expressions that this API doesn't model directly — it is
+        sent verbatim (only control characters are refused), so never build it
+        from untrusted input. ``table`` / ``prefix`` / ``protocol`` must each
+        be a single token (:class:`~rsbird.exceptions.InvalidArgument`).
         """
         parts = ["show route"]
         if prefix is not None:
-            parts.append(f"for {prefix}")
+            parts.append(f"for {_token(prefix, 'prefix')}")
         if table is not None:
-            parts.append(f"table {table}")
+            parts.append(f"table {_token(table, 'table')}")
         if protocol is not None:
-            parts.append(f"protocol {protocol}")
+            parts.append(f"protocol {_token(protocol, 'protocol name')}")
         if where is not None:
             parts.append(f"where {where}")
         if best:
@@ -143,7 +176,7 @@ class RsBird:
         BIRD's ``show route export <peer>`` syntax doesn't accept the usual
         ``table`` / ``where`` filters, so this is a focused helper.
         """
-        command = f"show route export {protocol}"
+        command = f"show route export {_token(protocol, 'protocol name')}"
         if detail:
             command += " all"
         raw = await self._query(command)
@@ -192,6 +225,10 @@ class RsBird:
     ) -> list[Route]:
         c = Community.parse(value)
         # BIRD wants `(a, b)` / `(rt, a, b)` / `(a, b, c)` — comma-separated.
+        for part in c.parts:
+            # Parts are ints, except the kind tag of an extended community.
+            if not isinstance(part, int) and not _EXT_KIND_RE.fullmatch(str(part)):
+                raise InvalidArgument(f"unsafe community element: {part!r}")
         expr = "(" + ", ".join(str(p) for p in c.parts) + ")"
         return await self.routes(
             table=table, where=f"{attr} ~ [{expr}]", detail=detail, best=best,
@@ -213,7 +250,7 @@ class RsBird:
         validate, ``ok=False`` for any ``8xxx`` / ``9xxx`` error (typically
         ``8002`` syntax errors) with the BIRD message attached.
         """
-        command = "configure check" if path is None else f'configure check "{path}"'
+        command = "configure check" if path is None else f"configure check {_quoted_path(path)}"
         return parse_configure(await self._query(command))
 
     async def configure(self, *, soft: bool = False, path: str | None = None) -> ConfigResult:
@@ -230,7 +267,7 @@ class RsBird:
         """
         command = "configure soft" if soft else "configure"
         if path is not None:
-            command += f' "{path}"'
+            command += f" {_quoted_path(path)}"
         return parse_configure(await self._query(command))
 
     # ---- internals -----------------------------------------------------

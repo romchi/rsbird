@@ -212,6 +212,12 @@ The library raises only `rsbird.exceptions`:
 - `RsBirdError` — base.
 - `BirdError(code, message)` — BIRD returned a 4-digit error code (`8xxx`/`9xxx`).
 - `BirdTimeout` — socket I/O exceeded the configured timeout.
+- `InvalidArgument` (also a `ValueError`) — a command or argument was refused
+  **before** anything was sent: a control character anywhere in a command
+  (a line break would start a second BIRD command), a `table` / `prefix` /
+  `protocol` / symbol `kind` that is not a single token, or a config path
+  containing `"`, `\` or a control character. `routes(where=...)` is passed
+  verbatim — never build it from untrusted input.
 - `ParseError(message, raw=...)` — the parser couldn't make sense of a reply.
 
 ## BIRD socket protocol — what the parsers see

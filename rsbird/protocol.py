@@ -19,7 +19,7 @@ import asyncio
 import re
 from dataclasses import dataclass
 
-from rsbird.exceptions import BirdTimeout, ParseError, RsBirdError
+from rsbird.exceptions import BirdTimeout, InvalidArgument, ParseError, RsBirdError
 
 # Reply codes that terminate a BIRD response. Success codes are documented
 # at https://gitlab.nic.cz/labs/bird/-/blob/master/nest/cli.c — error codes
@@ -54,6 +54,26 @@ class BirdVersion:
         major, minor = int(m.group(1)), int(m.group(2))
         patch = int(m.group(3)) if m.group(3) else 0
         return cls(major, minor, patch, version.strip())
+
+
+def _command_line(command: str) -> str:
+    """Return ``command`` as the single line that goes on the wire.
+
+    BIRD executes every line it receives, so an embedded line break (or any
+    other control character) would smuggle a second command — ``show route
+    table x\\ndown`` shuts the daemon down. This is the last line of defence
+    for the whole client: whatever a caller interpolated into the command, it
+    is refused here before a byte is written. Trailing newlines are tolerated
+    (and dropped), as before.
+    """
+    if not isinstance(command, str):
+        raise InvalidArgument("command must be a string")
+    line = command.rstrip("\n")
+    for ch in line:
+        if ch < " " or ch == "\x7f" or ch in "\x85\u2028\u2029":
+            raise InvalidArgument(
+                f"control character {ch!r} is not allowed in a BIRD command")
+    return line
 
 
 def _is_terminal(code: int) -> bool:
@@ -149,7 +169,7 @@ class BirdConnection:
     # ---- internals -----------------------------------------------------
 
     async def _send_and_read(self, command: str, timeout: float) -> str:
-        payload = command.rstrip("\n").encode("utf-8") + b"\n"
+        payload = _command_line(command).encode("utf-8") + b"\n"
         self._writer.write(payload)
         try:
             await asyncio.wait_for(self._writer.drain(), timeout=timeout)

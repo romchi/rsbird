@@ -1,7 +1,7 @@
 """rsbird — async client and parsers for the BIRD route-server control socket."""
 from rsbird.client import RsBird
 from rsbird.dual import DualStackBird
-from rsbird.exceptions import BirdError, BirdTimeout, ParseError, RsBirdError
+from rsbird.exceptions import BirdError, BirdTimeout, InvalidArgument, ParseError, RsBirdError
 from rsbird.models import (
     BgpAttrs,
     BgpState,
@@ -24,6 +24,7 @@ __all__ = [
     "RsBirdError",
     "BirdError",
     "BirdTimeout",
+    "InvalidArgument",
     "ParseError",
     "BgpAttrs",
     "BgpState",
